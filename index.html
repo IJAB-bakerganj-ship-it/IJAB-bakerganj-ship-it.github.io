@@ -1,4 +1,5 @@
-﻿<!DOCTYPE html>
+```html
+<!DOCTYPE html>
 <html lang="bn">
 <head>
     <meta charset="UTF-8">
@@ -804,7 +805,7 @@
                         </label>
                         <input type="file" id="person-photo-input" accept="image/*" onchange="previewPhoto(event)" class="hidden">
                     </div>
-                    <span class="text-[11px] text-gray-500">ছবি সিলেক্ট করুন (ঐচ্ছিক)</span>
+                    <span class="text-[11px] text-gray-500">ছবি সিলেক্ট করুন (ঐচ্ছিক, স্বয়ংক্রিয়ভাবে ২০-২৫ KB হবে)</span>
                 </div>
 
                 <div>
@@ -2830,15 +2831,113 @@ ${rankingLines}
             document.getElementById('person-form-modal').classList.remove('hidden');
         };
 
-        window.previewPhoto = function(event) {
+        async function compressImageToTargetKB(file, minKB = 18, maxKB = 25) {
+            const targetMidBytes = Math.round(((minKB + maxKB) / 2) * 1024);
+            const maxBytes = maxKB * 1024;
+
+            const dataUrl = await new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(reader.result);
+                reader.onerror = reject;
+                reader.readAsDataURL(file);
+            });
+
+            const img = await new Promise((resolve, reject) => {
+                const image = new Image();
+                image.onload = () => resolve(image);
+                image.onerror = reject;
+                image.src = dataUrl;
+            });
+
+            const getBase64Bytes = (b64) => Math.floor((b64.length * 3) / 4);
+
+            let maxDimension = 480;
+            let bestDataUrl = '';
+            let bestBase64 = '';
+            let bestBytes = Infinity;
+
+            for (let dimPass = 0; dimPass < 6; dimPass++) {
+                let width = img.width || maxDimension;
+                let height = img.height || maxDimension;
+
+                if (width > height && width > maxDimension) {
+                    height = Math.round((height * maxDimension) / width);
+                    width = maxDimension;
+                } else if (height >= width && height > maxDimension) {
+                    width = Math.round((width * maxDimension) / height);
+                    height = maxDimension;
+                }
+
+                const canvas = document.createElement('canvas');
+                canvas.width = Math.max(1, width);
+                canvas.height = Math.max(1, height);
+                const ctx = canvas.getContext('2d');
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+                let low = 0.12;
+                let high = 0.85;
+
+                for (let qPass = 0; qPass < 7; qPass++) {
+                    const midQ = (low + high) / 2;
+                    const candidateUrl = canvas.toDataURL('image/jpeg', midQ);
+                    const candidateBase64 = candidateUrl.split(',')[1] || '';
+                    const candidateBytes = getBase64Bytes(candidateBase64);
+
+                    const currentDiff = Math.abs(bestBytes - targetMidBytes);
+                    const nextDiff = Math.abs(candidateBytes - targetMidBytes);
+
+                    if (
+                        (candidateBytes <= maxBytes && (bestBytes > maxBytes || nextDiff < currentDiff)) ||
+                        (bestBytes > maxBytes && candidateBytes < bestBytes)
+                    ) {
+                        bestDataUrl = candidateUrl;
+                        bestBase64 = candidateBase64;
+                        bestBytes = candidateBytes;
+                    }
+
+                    if (candidateBytes > targetMidBytes) {
+                        high = midQ;
+                    } else {
+                        low = midQ;
+                    }
+                }
+
+                if (bestBytes <= maxBytes && bestBytes >= minKB * 1024) {
+                    break;
+                }
+
+                if (bestBytes > maxBytes) {
+                    maxDimension = Math.max(140, Math.round(maxDimension * 0.78));
+                } else {
+                    maxDimension = Math.min(800, Math.round(maxDimension * 1.25));
+                }
+            }
+
+            return {
+                dataUrl: bestDataUrl || dataUrl,
+                base64: bestBase64 || (String(dataUrl).split(',')[1] || ''),
+                sizeKB: Math.max(1, Math.round((bestBytes || 0) / 1024))
+            };
+        }
+
+        window.previewPhoto = async function(event) {
             const file = event.target.files[0];
             if (!file) return;
-            const reader = new FileReader();
-            reader.onload = function(e) {
-                document.getElementById('person-photo-preview').src = e.target.result;
-                selectedPhotoBase64 = e.target.result.split(',')[1];
-            };
-            reader.readAsDataURL(file);
+            try {
+                const compressed = await compressImageToTargetKB(file, 18, 25);
+                document.getElementById('person-photo-preview').src = compressed.dataUrl;
+                selectedPhotoBase64 = compressed.base64;
+                showToast(`ছবি কম্প্রেস হয়ে ~${toBengaliDigits(compressed.sizeKB)} KB হয়েছে`, 'info');
+            } catch (err) {
+                const reader = new FileReader();
+                reader.onload = function(e) {
+                    document.getElementById('person-photo-preview').src = e.target.result;
+                    selectedPhotoBase64 = e.target.result.split(',')[1];
+                };
+                reader.readAsDataURL(file);
+            }
         };
 
         async function uploadToImgBB(base64Image) {
@@ -4458,3 +4557,4 @@ ${rankingLines}
     </script>
 </body>
 </html>
+```
